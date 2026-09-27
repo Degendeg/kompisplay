@@ -4,6 +4,7 @@ export interface VideoSummary {
   channelTitle: string;
   thumbnailUrl: string;
   publishedAt: string;
+  duration?: string;
 }
 
 export interface SearchResult {

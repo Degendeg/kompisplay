@@ -1,5 +1,6 @@
 import { Link } from "react-router-dom";
 import type { VideoSummary } from "../types";
+import { formatDuration } from "../lib/utils/format-time";
 
 interface VideoCardProps {
   video: VideoSummary;
@@ -26,6 +27,9 @@ export default function VideoCard({ video }: VideoCardProps) {
           {video.title}
         </h3>
         <p className="text-xs font-semibold text-forest dark:text-sun">{video.channelTitle}</p>
+        <p className="text-xs font-semibold text-forest dark:text-sun">
+          {formatDuration(video.duration ?? "")}
+        </p>
       </div>
     </Link>
   );

@@ -83,7 +83,7 @@ export async function searchVideos(
   query: string,
   pageToken?: string
 ): Promise<SearchResult> {
-  const cacheKey = `youtube:${query.toLowerCase()}:${pageToken ?? ""}`;
+  const cacheKey = `youtube:v2:${query.toLowerCase()}:${pageToken ?? ""}`;
   const cached = localStorage.getItem(cacheKey);
 
   if (cached) {
@@ -115,8 +115,28 @@ export async function searchVideos(
     nextPageToken?: string;
   }>("search", params);
 
+  const ids = data.items.map((video) => video.id.videoId).join(",");
+
+  const details = await callYoutube<{
+    items: {
+      id: string;
+      contentDetails: {
+        duration: string;
+      };
+    }[];
+  }>("videos", {
+    part: "contentDetails",
+    id: ids,
+    key: getApiKey(),
+  });
+
   const result: SearchResult = {
-    items: data.items.map(mapSearchItem),
+    items: data.items.map((item) => ({
+      ...mapSearchItem(item),
+      duration:
+        details.items.find((video) => video.id === item.id.videoId)
+          ?.contentDetails.duration ?? "",
+    })),
     nextPageToken: data.nextPageToken,
   };
 

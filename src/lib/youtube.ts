@@ -140,17 +140,20 @@ export async function searchVideos(
   query: string,
   pageToken?: string
 ): Promise<SearchResult> {
+  const maxResults = import.meta.env.VITE_MAX_RESULTS ?? "20";
   const normalizedQuery = query.trim().toLowerCase();
-  const cacheKey = `youtube:v3:${normalizedQuery}:${pageToken ?? ""}`;
+  const cacheKey = `youtube:v4:${maxResults}:${normalizedQuery}:${pageToken ?? ""}`;
   const cached = readCache<SearchResult>(cacheKey);
   if (cached) return cached;
 
   const pending = pendingSearches.get(cacheKey);
   if (pending) return pending;
 
-  const request = fetchSearchResults(query, pageToken, cacheKey).finally(() => {
-    pendingSearches.delete(cacheKey);
-  });
+  const request = fetchSearchResults(query, pageToken, cacheKey, maxResults).finally(
+    () => {
+      pendingSearches.delete(cacheKey);
+    }
+  );
   pendingSearches.set(cacheKey, request);
   return request;
 }
@@ -158,12 +161,13 @@ export async function searchVideos(
 async function fetchSearchResults(
   query: string,
   pageToken: string | undefined,
-  cacheKey: string
+  cacheKey: string,
+  maxResults: string
 ): Promise<SearchResult> {
   const params: Record<string, string> = {
     part: "snippet",
     type: "video",
-    maxResults: import.meta.env.VITE_MAX_RESULTS ?? "20",
+    maxResults,
     safeSearch: "strict",
     relevanceLanguage: "sv",
     regionCode: "SE",

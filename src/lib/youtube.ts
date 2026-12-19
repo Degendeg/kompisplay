@@ -1,9 +1,55 @@
 import type { SearchResult, VideoDetails, VideoSummary } from "../types";
 
 const BASE_URL = "https://www.googleapis.com/youtube/v3";
+const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 
 export class YoutubeConfigError extends Error { }
 export class YoutubeApiError extends Error { }
+
+interface CacheEntry<T> {
+  timestamp: number;
+  result: T;
+}
+
+const pendingSearches = new Map<string, Promise<SearchResult>>();
+const pendingVideoDetails = new Map<string, Promise<VideoDetails>>();
+
+function readCache<T>(key: string): T | undefined {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return undefined;
+
+    const cached = JSON.parse(raw) as CacheEntry<T>;
+    if (
+      !Number.isFinite(cached.timestamp) ||
+      Date.now() - cached.timestamp >= CACHE_TTL_MS ||
+      cached.result == null
+    ) {
+      localStorage.removeItem(key);
+      return undefined;
+    }
+
+    return cached.result;
+  } catch {
+    try {
+      localStorage.removeItem(key);
+    } catch {
+      // Storage is optional; the API request can still proceed.
+    }
+    return undefined;
+  }
+}
+
+function writeCache<T>(key: string, result: T): void {
+  try {
+    localStorage.setItem(
+      key,
+      JSON.stringify({ timestamp: Date.now(), result } satisfies CacheEntry<T>)
+    );
+  } catch {
+    // Storage is optional; the API response is still returned to the caller.
+  }
+}
 
 /**
  * Läser API-nyckeln vid varje anrop (inte vid modul-load) så att den kan
@@ -56,6 +102,17 @@ function mapSearchItem(item: RawSearchItem): VideoSummary {
   };
 }
 
+function durationInSeconds(duration: string): number {
+  const match = duration.match(/^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/);
+  if (!match) return 0;
+
+  return (
+    Number(match[1] ?? 0) * 3600 +
+    Number(match[2] ?? 0) * 60 +
+    Number(match[3] ?? 0)
+  );
+}
+
 async function callYoutube<T>(path: string, params: Record<string, string>): Promise<T> {
   const url = new URL(`${BASE_URL}/${path}`);
   Object.entries(params).forEach(([key, value]) => url.searchParams.set(key, value));
@@ -83,24 +140,30 @@ export async function searchVideos(
   query: string,
   pageToken?: string
 ): Promise<SearchResult> {
-  const cacheKey = `youtube:v2:${query.toLowerCase()}:${pageToken ?? ""}`;
-  const cached = localStorage.getItem(cacheKey);
+  const normalizedQuery = query.trim().toLowerCase();
+  const cacheKey = `youtube:v3:${normalizedQuery}:${pageToken ?? ""}`;
+  const cached = readCache<SearchResult>(cacheKey);
+  if (cached) return cached;
 
-  if (cached) {
-    const { timestamp, result } = JSON.parse(cached);
+  const pending = pendingSearches.get(cacheKey);
+  if (pending) return pending;
 
-    // 24 timmar
-    if (Date.now() - timestamp < 24 * 60 * 60 * 1000) {
-      return result;
-    }
+  const request = fetchSearchResults(query, pageToken, cacheKey).finally(() => {
+    pendingSearches.delete(cacheKey);
+  });
+  pendingSearches.set(cacheKey, request);
+  return request;
+}
 
-    localStorage.removeItem(cacheKey);
-  }
-
+async function fetchSearchResults(
+  query: string,
+  pageToken: string | undefined,
+  cacheKey: string
+): Promise<SearchResult> {
   const params: Record<string, string> = {
     part: "snippet",
     type: "video",
-    maxResults: import.meta.env.VITE_MAX_RESULTS ?? "10",
+    maxResults: import.meta.env.VITE_MAX_RESULTS ?? "20",
     safeSearch: "strict",
     relevanceLanguage: "sv",
     regionCode: "SE",
@@ -117,18 +180,20 @@ export async function searchVideos(
 
   const ids = data.items.map((video) => video.id.videoId).join(",");
 
-  const details = await callYoutube<{
-    items: {
-      id: string;
-      contentDetails: {
-        duration: string;
-      };
-    }[];
-  }>("videos", {
-    part: "contentDetails",
-    id: ids,
-    key: getApiKey(),
-  });
+  const details = ids
+    ? await callYoutube<{
+      items: {
+        id: string;
+        contentDetails: {
+          duration: string;
+        };
+      }[];
+    }>("videos", {
+      part: "contentDetails",
+      id: ids,
+      key: getApiKey(),
+    })
+    : { items: [] };
 
   const result: SearchResult = {
     items: data.items.map((item) => ({
@@ -140,18 +205,35 @@ export async function searchVideos(
     nextPageToken: data.nextPageToken,
   };
 
-  localStorage.setItem(
-    cacheKey,
-    JSON.stringify({
-      timestamp: Date.now(),
-      result,
-    })
+  result.items.sort(
+    (left, right) =>
+      durationInSeconds(right.duration ?? "") -
+      durationInSeconds(left.duration ?? "")
   );
+  writeCache(cacheKey, result);
 
   return result;
 }
 
 export async function getVideoDetails(videoId: string): Promise<VideoDetails> {
+  const cacheKey = `youtube:video:v1:${videoId}`;
+  const cached = readCache<VideoDetails>(cacheKey);
+  if (cached) return cached;
+
+  const pending = pendingVideoDetails.get(videoId);
+  if (pending) return pending;
+
+  const request = fetchVideoDetails(videoId, cacheKey).finally(() => {
+    pendingVideoDetails.delete(videoId);
+  });
+  pendingVideoDetails.set(videoId, request);
+  return request;
+}
+
+async function fetchVideoDetails(
+  videoId: string,
+  cacheKey: string
+): Promise<VideoDetails> {
   const data = await callYoutube<{ items: RawVideoItem[] }>("videos", {
     part: "snippet",
     id: videoId,
@@ -163,7 +245,7 @@ export async function getVideoDetails(videoId: string): Promise<VideoDetails> {
     throw new YoutubeApiError("Videon kunde inte hittas.");
   }
 
-  return {
+  const result: VideoDetails = {
     id: item.id,
     title: item.snippet.title,
     channelTitle: item.snippet.channelTitle,
@@ -171,4 +253,6 @@ export async function getVideoDetails(videoId: string): Promise<VideoDetails> {
     thumbnailUrl: pickThumbnail(item.snippet.thumbnails),
     description: item.snippet.description,
   };
+  writeCache(cacheKey, result);
+  return result;
 }

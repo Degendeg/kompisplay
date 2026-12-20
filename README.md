@@ -2,6 +2,7 @@
 
 En enkel och trygg videoapp för barn. Den visar **svenska** videor från YouTube
 med **SafeSearch strikt** aktiverat, har mörkt/ljust tema och är responsiv.
+Knappen **Till toppen** visas nere till höger när du scrollat ned en bit.
 
 ## Tekniker
 

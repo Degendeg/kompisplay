@@ -24,8 +24,7 @@
 
 @layer base {
   html {
-    @apply overflow-y-scroll;
-    scroll-behavior: smooth;
+    @apply overflow-y-scroll motion-safe:scroll-smooth;
   }
 
   body {

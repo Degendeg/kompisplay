@@ -8,7 +8,7 @@ interface CategoryChipsProps {
 
 export default function CategoryChips({ activeCategoryId, onSelect }: CategoryChipsProps) {
   return (
-    <div className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-2 sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0">
+    <div className="flex flex-wrap gap-2 pb-2">
       {CATEGORIES.map((category) => {
         const isActive = category.id === activeCategoryId;
         return (
